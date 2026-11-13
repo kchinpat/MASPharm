@@ -55,9 +55,9 @@ CONSOLE_FIELDS = (
     ("description", "Package description"),
 )
 
-# Cabinet steps show their progress for at least this long, so the bar can be
-# read even when the device answers at once.
-PROGRESS_SECONDS = 0.8
+# Cabinet steps show their progress for at least this long, so the bar does not
+# just flash when the device answers at once, without holding up the operator.
+PROGRESS_SECONDS = 0.3
 # Expected seconds for a step until one has been timed. A new USB connection
 # waits 2 s for the board to reset before its handshake.
 HARDWARE_ESTIMATE = 3.0

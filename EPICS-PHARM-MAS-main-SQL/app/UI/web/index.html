@@ -170,7 +170,7 @@ function ask(title, text, type=null, initial="", extra="", options={}) {
 // A cabinet step covers the work panel with a progress bar and the time left,
 // so the form beneath can be neither edited nor scanned into until it ends.
 // The estimate comes from how long earlier steps of the same kind took.
-const stepSeconds = 0.8, estimates = {};
+const stepSeconds = 0.3, estimates = {};
 function timeLeft(seconds) { const s = Math.max(1, Math.ceil(seconds)); return `About ${s} second${s === 1 ? "" : "s"} left`; }
 async function step(title, kind, request) {
   const expected = Math.max(stepSeconds, estimates[kind] ?? (state?.simulation ? 0 : 3));

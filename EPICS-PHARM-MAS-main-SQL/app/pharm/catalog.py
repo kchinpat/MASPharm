@@ -1,14 +1,30 @@
 """Exact, conservative package lookup. Identifiers are strings, never numbers."""
+import gc
 import json
 import re
 from pathlib import Path
 from .barcodes import read_scan, aliases, drug_ndc
 
 
+IDENTIFIER = re.compile(r"[0-9]+(?:-[0-9]+)*")
+NAMES = ("generic_name", "brand_name", "labeler_name")
+
+
+def code_or_none(value):
+    """identifier(value) for a valid identifier, else None. The catalog loader
+    calls this for every package and UPC, so it avoids raising and catching."""
+    if isinstance(value, str):
+        value = value.strip()
+        if IDENTIFIER.fullmatch(value):
+            return value.replace("-", "")
+    return None
+
+
 def identifier(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+(?:-[0-9]+)*", value.strip()):
+    code = code_or_none(value)
+    if code is None:
         raise ValueError("Enter a numeric package identifier; only digits and separating hyphens are supported.")
-    return value.strip().replace("-", "")
+    return code
 
 
 def unit_type(description):
@@ -70,12 +86,33 @@ class Catalog:
         if not path.exists():
             self.warning = "No catalog installed. Enter package details manually; lookup is unavailable."
             return
+        # Parsing and indexing create millions of objects without reference
+        # cycles. Collecting while they are created only slows loading, and
+        # afterwards every full collection would walk all of them (about
+        # 250 ms, a visible pause in the UI). Collection is held off while
+        # loading, and the loaded objects are then frozen out of it. Freezing
+        # does not keep them alive: a replaced catalog is still freed by
+        # reference counting.
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            self._load(path)
+        finally:
+            if collecting:
+                gc.enable()
+            gc.freeze()
+
+    def _load(self, path):
         try:
             data = read_json(path)
             if isinstance(data, dict):
                 data = data.get("results")
             if not isinstance(data, list):
                 raise ValueError("Catalog must be a product list or a results object.")
+            # This loop runs for every package in the catalog (256,000 in the
+            # FDA export), so it binds lookups locally and builds each
+            # product's shared fields once. The result is the same as before.
+            index, products, strengths = self.index, self.products, self.strengths
             for product in data:
                 if not isinstance(product, dict):
                     continue
@@ -83,32 +120,39 @@ class Catalog:
                 if not isinstance(packages, list):
                     continue
                 valid = []
-                strength = strength_text(product)
+                names = None
+                strength = None
                 for package in packages:
                     if not isinstance(package, dict):
                         continue
-                    try:
-                        code = identifier(package.get("package_ndc"))
-                    except ValueError:
+                    ndc = package.get("package_ndc")
+                    code = code_or_none(ndc)
+                    if code is None:
                         continue
-                    item = {key: str(product.get(key) or "") for key in
-                            ("generic_name", "brand_name", "labeler_name")}
-                    item.update(ndc=package["package_ndc"], description=str(package.get("description") or ""))
-                    self.index.setdefault(code, []).append(item)
-                    if self.strengths.setdefault(code, strength) != strength:
-                        self.strengths[code] = ""  # entries disagree, so show none rather than guess
+                    if names is None:
+                        names = {key: str(product.get(key) or "") for key in NAMES}
+                        strength = strength_text(product)
+                    item = dict(names)
+                    item["ndc"] = ndc
+                    item["description"] = str(package.get("description") or "")
+                    entries = index.get(code)
+                    if entries is None:
+                        index[code] = [item]
+                    else:
+                        entries.append(item)
+                    if strengths.setdefault(code, strength) != strength:
+                        strengths[code] = ""  # entries disagree, so show none rather than guess
                     valid.append(item)
-                    segments = item["ndc"].strip().split("-")
+                    segments = ndc.strip().split("-")
                     if len(segments) == 3:
-                        self.products.setdefault("-".join(segments[:2]), []).append(item)
+                        products.setdefault(segments[0] + "-" + segments[1], []).append(item)
                 annotations = product.get("openfda") or {}
                 upcs = annotations.get("upc", []) if isinstance(annotations, dict) else []
                 if isinstance(upcs, list):
                     for upc in upcs:
-                        try:
-                            self.index.setdefault(identifier(upc), []).extend(valid)
-                        except ValueError:
-                            continue
+                        code = code_or_none(upc)
+                        if code is not None:
+                            index.setdefault(code, []).extend(valid)
             if not self.index:
                 self.warning = "Catalog contains no usable packages. Manual entry is available."
         except (OSError, ValueError) as exc:

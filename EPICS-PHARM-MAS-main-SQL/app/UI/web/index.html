@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-ui="two" data-theme="dark">
+<html lang="en" data-ui="two" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,10 +7,10 @@
 <link rel="stylesheet" href="/cabinet.css">
 <script>
 // UI two unless the legacy UI was chosen. Each UI remembers its own theme:
-// UI two is dark unless light was chosen, and the legacy UI light unless dark was.
+// both are light unless dark was chosen.
 function savedTheme(two) {
   try { const theme = localStorage.getItem(two ? "pharm-ui-two-theme" : "pharm-theme"); if (theme === "light" || theme === "dark") return theme; } catch (e) {}
-  return two ? "dark" : "light";
+  return "light";
 }
 try { if (localStorage.getItem("pharm-ui") === "one") delete document.documentElement.dataset.ui; } catch (e) {}
 document.documentElement.dataset.theme = savedTheme(document.documentElement.dataset.ui === "two");
@@ -33,7 +33,7 @@ document.documentElement.dataset.theme = savedTheme(document.documentElement.dat
       <a href="/api/audit" download>Export audit</a>
       <a href="/api/backup" download>Backup</a>
       <hr>
-      <button id="theme-button">Light theme</button>
+      <button id="theme-button">Dark theme</button>
       <button id="ui-button">Switch to legacy UI</button>
     </div>
   </details>

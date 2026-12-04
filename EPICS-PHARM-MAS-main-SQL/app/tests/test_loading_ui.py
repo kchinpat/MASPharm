@@ -356,9 +356,9 @@ class UiTwoTests(unittest.TestCase):
     def test_ui_two_is_the_default_and_the_switch_works_both_ways_and_is_remembered(self):
         directory = self.app.store.path.parent
         self.assertEqual("two", saved_ui(directory))
-        self.assertEqual("console", T.PALETTE)
+        self.assertEqual("console_light", T.PALETTE)
         self.assertIn("Switch to legacy UI", self.menu())
-        self.assertIn("Light theme", self.menu())
+        self.assertIn("Dark theme", self.menu())
         self.switch()
         self.assertFalse(T.console())
         self.assertEqual("one", saved_ui(directory))
@@ -367,14 +367,14 @@ class UiTwoTests(unittest.TestCase):
         self.assertIn("Dark theme", self.menu())
         self.assertEqual("#ffffff", T.SURFACE)
         self.switch()
-        self.assertEqual("console", T.PALETTE)
+        self.assertEqual("console_light", T.PALETTE)
         self.assertEqual("two", saved_ui(directory))
 
     def test_the_menu_opens_in_ui_two_and_its_item_switches_to_the_legacy_ui(self):
         with patch("tkinter.Menu.tk_popup"), patch("tkinter.Menu.add_command") as add:
             self.app.popup(self.app.scan, self.app.main_menu())
         labels = [call.kwargs["label"] for call in add.call_args_list]
-        self.assertEqual(["Light theme", "Switch to legacy UI"], labels[-2:])
+        self.assertEqual(["Dark theme", "Switch to legacy UI"], labels[-2:])
         add.call_args_list[-1].kwargs["command"]()
         self.assertFalse(T.console())
 
@@ -384,29 +384,31 @@ class UiTwoTests(unittest.TestCase):
         self.switch()
         self.assertEqual("dark", T.PALETTE)
         self.switch()
-        self.assertEqual("console", T.PALETTE)
+        self.assertEqual("console_light", T.PALETTE)
         self.assertEqual("dark", saved_palette(directory))
 
-    def test_ui_two_has_a_light_theme_of_its_own_that_is_remembered(self):
+    def test_ui_two_starts_light_and_has_a_dark_theme_of_its_own_that_is_remembered(self):
         directory = self.app.store.path.parent
+        # It starts in its own light palette, whose styles are not the legacy UI's.
+        self.assertEqual(("#eef1f3", "#ffffff"), (self.root.cget("bg"), self.app.panel.cget("bg")))
+        self.assertNotEqual("Primary.TButton", self.app.theme.button_style("Primary"))
         self.app.toggle_theme()
         self.root.update()
-        self.assertEqual("console_light", T.PALETTE)
+        self.assertEqual("console", T.PALETTE)
         self.assertTrue(T.console())
-        self.assertIn("Dark theme", self.menu())
-        self.assertEqual(("console_light", "light"), (saved_palette(directory, two=True), saved_palette(directory)))
-        self.assertEqual("console_light", startup_palette(directory))
-        # The window is redrawn in the light palette, and its styles are not the legacy UI's.
-        self.assertEqual(("#eef1f3", "#ffffff"), (self.root.cget("bg"), self.app.panel.cget("bg")))
+        self.assertIn("Light theme", self.menu())
+        self.assertEqual(("console", "light"), (saved_palette(directory, two=True), saved_palette(directory)))
+        self.assertEqual("console", startup_palette(directory))
+        # The window is redrawn in the dark palette.
+        self.assertEqual(("#101315", "#181c1f"), (self.root.cget("bg"), self.app.panel.cget("bg")))
         self.assertIn(T.IDLE, [w.cget("bg") for w in self.app.cabinet.winfo_children() if w is not self.app.panel_box])
         self.assertEqual(3, self.columns().count("Empty"))
-        self.assertNotEqual("Primary.TButton", self.app.theme.button_style("Primary"))
         self.switch()
         self.assertEqual("light", T.PALETTE)
         self.switch()
-        self.assertEqual("console_light", T.PALETTE)
+        self.assertEqual("console", T.PALETTE)
         self.app.toggle_theme()
-        self.assertEqual(("console", "console"), (T.PALETTE, saved_palette(directory, two=True)))
+        self.assertEqual(("console_light", "console_light"), (T.PALETTE, saved_palette(directory, two=True)))
 
     def test_home_shows_every_drawer_with_its_strength_and_no_panel(self):
         self.assertEqual(0, self.app.focus_drawer(None))
@@ -501,7 +503,7 @@ class UiTwoTests(unittest.TestCase):
         self.assertEqual(f"Scan {PRODUCT['unit']} 2 of 2", second.args[1])
 
     def test_a_long_dispense_only_lists_the_units_around_the_current_one(self):
-        rows = self.app.dispense_steps([("A", "t")] * 5, 20)
+        rows = self.app.dispense_steps([("Verified", "A", "t")] * 5, 20)
         self.assertEqual([(5, "Verified"), (6, "Scan now"), (7, "Waiting")], [row[:2] for row in rows])
         self.assertEqual(2, len(self.app.dispense_steps([], 2)))
 

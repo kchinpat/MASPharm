@@ -11,8 +11,8 @@ registered as nine-slice ttk image elements, so the theme needs no image files
 or third-party packages and stays crisp at any display scaling. Colors match
 UI/web/cabinet.css.
 
-UI two, the default, has its own two palettes, "console" (dark) and
-"console_light": every token here, the fonts and the corners change with
+UI two, the default, has its own two palettes, "console_light" (its default)
+and "console" (dark): every token here, the fonts and the corners change with
 them, so Theme.refresh() must follow a switch between any two palettes.
 """
 import math
@@ -151,8 +151,8 @@ PALETTES = {
         }),
 }
 PALETTE = "light"
-# UI two's palettes, its default (dark) first. The legacy UI has "light" and "dark".
-CONSOLE = ("console", "console_light")
+# UI two's palettes, its default (light) first. The legacy UI has "light" and "dark".
+CONSOLE = ("console_light", "console")
 # Each palette's other theme within the same UI, and whether it is the dark one.
 OTHER_THEME = {"light": "dark", "dark": "light", "console": "console_light", "console_light": "console"}
 DARK_PALETTES = ("dark", "console")

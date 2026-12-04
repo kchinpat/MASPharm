@@ -343,7 +343,12 @@ class Store:
             self._event(db, operator, operation, "explicit_reopen_requested")
             return row["compartment"]
 
-    def verify_one(self, operation, operator, scan=None, package_ndc=None):
+    def verify_one(self, operation, operator, scan=None, package_ndc=None, unscanned=False):
+        """Count one box removed. `unscanned` is demo mode's Skip scan: it takes
+        the earliest-expiring box, serialized or not, and the audit says no scan
+        was made."""
+        if unscanned and scan is not None:
+            raise ValueError("A skipped scan has no barcode.")
         with self.transaction() as db:
             row = self._operation(db, operation, operator)
             if row["kind"] != "dispense" or row["state"] != "access" or row["verified"] >= row["requested"]:
@@ -358,14 +363,15 @@ class Store:
             items.sort(key=lambda i: (i["product"]["expiry_date"], i["id"]))
             match = next((i for i in items if i["product"]["expiry_date"] >= date.today().isoformat()
                           and (not parsed or not parsed["serial"] or (i["serial"] == parsed["serial"] and i["gtin"] == parsed["gtin"]))
-                          and (parsed is not None or not i["serial"])
+                          and (parsed is not None or not i["serial"] or unscanned)
                           and (not parsed or all(not parsed[k] or parsed[k] == i["product"][k] for k in ("lot", "expiry_date")))), None)
             if not match:
                 raise ValueError("No unexpired, unverified box matches this scan and serial number.")
             db.execute("INSERT INTO operation_items VALUES (?,?,?,?,?,?)",
                        (operation, match["id"], json.dumps(match["product"]), match["scan"], match["gtin"], match["serial"]))
             db.execute("UPDATE operations SET verified=verified+1 WHERE id=?", (operation,))
-            self._event(db, operator, operation, "item_verified", row["verified"] + 1)
+            self._event(db, operator, operation, "item_confirmed_without_scan" if unscanned else "item_verified",
+                        f"{row['verified'] + 1} (demo mode)" if unscanned else row["verified"] + 1)
 
     def cancel(self, operation, operator, reason, *, access_attempted=True):
         with self.transaction() as db:

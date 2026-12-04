@@ -178,8 +178,9 @@ input.scan { font-family: var(--mono); font-size: 18px; }
 /* UI two, the Console layout and the default (data-ui on the root; the Menu
    switches to the legacy UI). Every drawer stays in view as an equal column.
    Grey is normal: amber appears only on what needs attention and blue only on
-   the drawer being worked on. It is dark unless the Menu switched it to light
-   (data-theme). It shares the legacy UI's elements and workflows. Rules for
+   the drawer being worked on. It is light unless the Menu switched it to dark
+   (data-theme): the rules on data-ui alone below are its dark theme, and
+   data-theme="light", which the page sets by default, overrides them. It shares the legacy UI's elements and workflows. Rules for
    elements the legacy UI also uses are scoped to data-ui, and the other classes
    here exist only in UI two. */
 .scan-field { display: contents; }

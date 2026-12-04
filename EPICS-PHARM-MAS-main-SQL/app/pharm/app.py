@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))  # UI/theme.py lives beside this package
 
 from UI import theme as T  # noqa: E402
-from . import activity, dialogs  # noqa: E402
+from . import activity, demo, dialogs  # noqa: E402
 from .activity import capitalized, plural  # noqa: E402
 from .catalog import Catalog  # noqa: E402
 from .hardware import HttpHardware, Result, Simulator, SerialHardware, usb_ports  # noqa: E402
@@ -63,6 +63,11 @@ PROGRESS_SECONDS = 0.3
 HARDWARE_ESTIMATE = 3.0
 # How often a drawer showing a label photo still downloading checks for it.
 PHOTO_POLL_MS = 250
+# Typing into these stays where it is; a scan anywhere else goes to the scan field.
+TEXT_FIELDS = {"Entry", "TEntry", "Spinbox", "TSpinbox", "TCombobox", "Text"}
+# A scan typed into a step with nothing to scan into is held this long after
+# its last key, so its Enter presses nothing, before the focus returns.
+SCAN_HOLD_MS = 600
 
 
 def expiry_days(expiry):
@@ -87,8 +92,13 @@ def expiry_note(expiry):
 
 
 class App:
+    # Demo mode (simulation only, from Menu) makes scanning optional: the load
+    # form offers demo medication and each scan step a Skip button.
+    demo_mode = False
+
     def __init__(self, root, store, catalog, hardware):
         self.root, self.store, self.catalog, self.hardware = root, store, catalog, hardware
+        self.demo_mode = isinstance(hardware, Simulator) and saved_demo(store.path.parent)
         self.operator = None
         self.role = None
         self.busy = False
@@ -111,6 +121,8 @@ class App:
         self.size_limit()
         root.bind("<Escape>", lambda _: root.attributes("-fullscreen", False))
         root.bind("<F11>", lambda _: root.attributes("-fullscreen", not root.attributes("-fullscreen")))
+        self.held_focus, self.hold_job = None, None
+        root.bind_all("<Key>", self.route_scan)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.report_callback_exception = self.callback_error
         self.status_text = tk.StringVar(value="Ready")
@@ -152,7 +164,7 @@ class App:
         menu = self.button(bar, "Menu", lambda: self.popup(menu, self.main_menu()), "Header", T.HEADER)
         menu.pack(side="right")
         simulated = isinstance(self.hardware, Simulator)
-        tk.Label(bar, text="Simulation" if simulated else self.hardware.mode, font=theme.font("small"),
+        tk.Label(bar, text=self.mode_name() if simulated else self.hardware.mode, font=theme.font("small"),
                  fg=T.HEADER_WARNING if simulated else T.HEADER_MUTED, bg=T.HEADER).pack(side="right", padx=(px(20), px(16)))
         self.scan_field(bar, "Scan a package to dispense or load")
 
@@ -193,17 +205,126 @@ class App:
         else:
             self.placeholder.place(x=self.px(16), rely=0.5, anchor="w")
 
+    # -- Scanning without tapping the field first -------------------------------
+    # The scanner types like a keyboard into whatever has the focus. A key that
+    # lands on a button or on nothing goes to the scan field of the step showing,
+    # and the focus moves there, so the rest of the scan and its Enter follow.
+
+    def scan_target(self, widget):
+        """The field a scan belongs in: the step's entry, the load form's scan
+        field, or the top bar's. None when the step showing takes no scan."""
+        top = widget.winfo_toplevel()
+        prompt = self.prompt if top is self.root else getattr(top, "pharm_prompt", None)
+        if prompt is not None:
+            entry = prompt.entry
+        elif top is not self.root or self.busy:
+            entry = None
+        else:
+            entry = self.load_form["scan"] if self.load_form else self.scan
+        if entry is None or not entry.winfo_exists() or entry.instate(["disabled"]):
+            return None
+        return entry
+
+    def route_scan(self, event):
+        widget = event.widget
+        if isinstance(widget, str) or widget.winfo_class() == "Menu":
+            return None
+        char = event.char
+        # FNC1 between a 2D code's GS1 fields arrives as Ctrl+], which an entry ignores.
+        separator = char == "\x1d" or (event.keysym == "bracketright" and not char and event.state & 0x4)
+        if not separator and not (len(char) == 1 and char.isprintable() and not char.isspace()):
+            return None  # Shift, arrows, Enter, Space and the like do what they always do
+        target = self.scan_target(widget)
+        if widget.winfo_class() in TEXT_FIELDS:
+            if separator and widget in (target, self.scan):
+                widget.insert("insert", "\x1d")
+            return None  # typed into a field, which keeps it
+        if target is None:
+            self.hold_scan(widget)
+            return "break"
+        # A scan replaces what the field held; the focus follows it there.
+        target.focus_set()
+        target.delete(0, "end")
+        target.insert(0, "\x1d" if separator else char)
+        target.icursor("end")
+        self.update_placeholder()
+        return "break"
+
+    def hold_scan(self, widget):
+        """Park the focus on the window while a scan is typed into a step that
+        takes none, so the scanner's Enter cannot press the step's button."""
+        top = widget.winfo_toplevel()
+        if widget is not top:
+            self.held_focus = widget
+        top.focus_set()
+        if self.hold_job:
+            self.root.after_cancel(self.hold_job)
+
+        def release():
+            self.hold_job = None
+            held, self.held_focus = self.held_focus, None
+            if held is not None and held.winfo_exists() and held.focus_get() is held.winfo_toplevel():
+                held.focus_set()
+        self.hold_job = self.root.after(SCAN_HOLD_MS, release)
+
+    def mode_name(self):
+        return "Simulation  ·  Demo" if self.demo_mode else "Simulation"
+
     def main_menu(self):
+        demo_entries = (("Turn off demo mode" if self.demo_mode else "Turn on demo mode", self.toggle_demo),
+                        ("Add demo medication", self.add_demo_stock, self.demo_mode),
+                        None) if isinstance(self.hardware, Simulator) else ()
         return (("Unlock a drawer...", self.manual),
                 ("Device status", lambda: self.device(self.hardware.status, lambda r: None,
                                                       "Checking the cabinet", "status")),
                 None,
+                *demo_entries,
                 ("Choose catalog...", self.choose_catalog),
                 ("Export audit...", self.export_audit),
                 ("Backup...", self.backup),
                 None,
                 ("Light theme" if T.dark() else "Dark theme", self.toggle_theme),
                 ("Switch to legacy UI" if T.console() else "Switch to new UI", self.toggle_ui))
+
+    def toggle_demo(self):
+        """Turn demo mode on or off, remember it, and redraw the header's mode."""
+        self.demo_mode = not self.demo_mode
+        try:
+            save_demo(self.store.path.parent, self.demo_mode)
+        except OSError as exc:
+            logging.warning("Could not save the demo mode choice: %s", exc)
+        self.redraw()
+        self.status_text.set("Demo mode on. Scanning is optional: use Add demo medication in Menu, Demo medication "
+                             "when loading, or Skip scan while dispensing." if self.demo_mode else
+                             "Demo mode off. Every box is scanned again.")
+
+    def add_demo_stock(self):
+        """Stock every empty drawer with demo medication, through the same records
+        a load makes, so dispensing, box records and the audit work as usual."""
+        self.context = ""
+        active = self.store.active()
+        if active:
+            dialogs.showinfo("Add demo medication", f"Drawer {active['compartment']} needs a count first.", parent=self.root)
+            return
+        planned = demo.stock(self.store.compartments())
+        if not planned:
+            dialogs.showinfo("Add demo medication", "Every drawer already holds stock. Unload a drawer to add demo "
+                             "medication to it.", parent=self.root)
+            return
+        filled = []
+        for number, product, count in planned:
+            try:
+                operation = self.store.begin("load", number, count, product, self.operator, "Demo medication")
+                self.store.access(operation, self.operator)
+                self.store.finish(operation, self.operator, closed=True)
+            except ValueError as exc:
+                dialogs.showerror("Add demo medication", str(exc), parent=self.root)
+                break
+            filled.append(str(number))
+        self.home()
+        if filled:
+            drawers = filled[0] if len(filled) == 1 else ", ".join(filled[:-1]) + " and " + filled[-1]
+            self.status_text.set(f"Demo medication added to drawer{'s' if len(filled) > 1 else ''} {drawers}.")
 
     def toggle_theme(self):
         """Switch the showing UI between light and dark, remember it, and redraw.
@@ -517,7 +638,8 @@ class App:
 
         if not product:
             label(page, "Empty", "display", T.FAINT).pack(anchor="w", pady=(px(8), 0))
-            label(page, "Nothing is in this drawer. Scan a package to load it.", "prompt",
+            label(page, "Nothing is in this drawer. " + ("Scan a package, or load it with demo medication."
+                                                         if self.demo_mode else "Scan a package to load it."), "prompt",
                   T.MUTED, wraplength=px(560)).pack(anchor="w", pady=(px(12), 0))
             # Dispense keeps its place on every drawer; it is unavailable until the drawer holds stock.
             dispense = self.button(actions, "Dispense", lambda: None, "Primary", large=True, width=-12)
@@ -816,7 +938,9 @@ class App:
         fields, shown = {}, {}
         scanned = [None]
         serial_text = tk.StringVar()
-        self.hint(self.catalog.warning or "Scan a barcode, or type the package ID and press Enter.")
+        self.hint(self.catalog.warning or ("Scan a barcode, type the package ID, or choose Demo medication to skip scanning."
+                                           if self.demo_mode and not old else
+                                           "Scan a barcode, or type the package ID and press Enter."))
 
         def search():
             if self.busy:
@@ -846,6 +970,26 @@ class App:
         lookup = self.button(row, "Look up", search)
         lookup.pack(side="left", fill="y", padx=(px(10), 0))
         scan.bind("<Return>", lambda _: search())
+
+        def use_demo():
+            """Fill the form with a sample package, as a manual entry with no scan."""
+            if self.busy:
+                return
+            product = demo.next_product(self.store.compartments())
+            scan.delete(0, "end")
+            scanned[0] = None
+            serial_text.set("")
+            for key, entry in fields.items():
+                entry.delete(0, "end")
+                entry.insert(0, product.get(key, ""))
+            if shown:
+                self.show_value(shown["strength"], self.catalog.strength(product["ndc"]))
+                self.show_value(shown["serial"], "")
+            self.hint(f"Demo medication filled in, lot {product['lot']}. Confirm and load; no scan is needed.")
+        sample = None
+        if self.demo_mode and not old:  # a top-up form is already filled from the drawer
+            sample = self.button(row, "Demo medication", use_demo)
+            sample.pack(side="left", fill="y", padx=(px(10), 0))
         notes = tk.Frame(page, bg=T.SURFACE)
         notes.pack(fill="x", pady=(px(8), 0))
         label(notes, font="body", fg=T.ACCENT if console else T.MUTED, textvariable=self.status_text, wraplength=px(520)).pack(side="left")
@@ -919,9 +1063,18 @@ class App:
             if items:
                 for index in range(1, count):
                     next_scan = dialogs.askstring("Scan each unit", f"Scan package {index + 1} of {count} before loading.",
-                                                  parent=self.root, scan=True)
+                                                  parent=self.root, scan=True,
+                                                  skip="Skip remaining scans" if self.demo_mode else None)
                     if next_scan is None:
                         return
+                    if next_scan is dialogs.SKIP:
+                        # Demo mode: the rest are recorded like manually entered boxes, with no barcode.
+                        rest = [{"product": product, "scan": "", "package_ndc": identifier(product["ndc"])}
+                                for _ in range(count - len(items))]
+                        if not checked(product, items + rest):
+                            return
+                        items += rest
+                        break
                     try:
                         same = self.catalog.matches(next_scan, product["ndc"])
                     except ValueError:
@@ -945,7 +1098,7 @@ class App:
         submit = self.button(footer, "Confirm and load", load, "Primary", large=True)
         submit.pack(side="left", fill="x", expand=console)
         self.button(footer, "Cancel", self.home, large=True).pack(side="left", padx=(px(12), 0))
-        self.load_form = {"scan": scan, "fields": fields, "lookup": lookup, "load": submit}
+        self.load_form = {"scan": scan, "fields": fields, "lookup": lookup, "load": submit, "demo": sample}
         if barcode:
             scan.insert(0, barcode)
             search()
@@ -959,21 +1112,33 @@ class App:
                                    initialvalue=1)
         if count is None:
             return
-        scans = []  # (serial, time) of each unit verified, for UI two's list
+        scans = []  # (status, serial, time) of each unit verified, for UI two's list
+        skip = "Skip scan" if self.demo_mode else None
 
         def opened(operation):
             index, error = self.store.operation(operation)["verified"], ""
             while index < count:
                 if T.console():
                     scan = dialogs.askstring("Verify package", f"Scan {product['unit']} {index + 1} of {count}", parent=self.root,
-                                             scan=True, error=error, steps=self.dispense_steps(scans, count), reopen=True)
+                                             scan=True, error=error, steps=self.dispense_steps(scans, count), reopen=True,
+                                             skip=skip)
                 else:
                     scan = dialogs.askstring("Verify package", f"Scan item {index + 1} of {count}: {product['generic_name']} "
-                                             f"({product['ndc']}). Submit an empty scan to request drawer access again.",
-                                             parent=self.root, scan=True, error=error)
+                                             f"({product['ndc']}). Submit an empty scan to request drawer access again."
+                                             + (" Demo mode: Skip scan takes the next box without one." if skip else ""),
+                                             parent=self.root, scan=True, error=error, skip=skip)
                 if scan is None:
                     self.abandon(operation, f"Scan cancelled after {index} verified items")
                     return
+                if scan is dialogs.SKIP:
+                    try:
+                        self.store.verify_one(operation, self.operator, unscanned=True)
+                    except ValueError as exc:
+                        error = str(exc)
+                        continue
+                    scans.append(("Confirmed", "no scan (demo)", datetime.now().strftime("%H:%M:%S")))
+                    index, error = index + 1, ""
+                    continue
                 if not scan.strip():
                     number = self.store.note_reopen(operation, self.operator)
 
@@ -994,7 +1159,7 @@ class App:
                     logging.warning("Rejected verification scan %r: %s", scan, exc)
                     error = f"{exc} Scan the box again."
                     continue
-                scans.append((read_scan(scan)["serial"], datetime.now().strftime("%H:%M:%S")))
+                scans.append(("Verified", read_scan(scan)["serial"], datetime.now().strftime("%H:%M:%S")))
                 index, error = index + 1, ""
             # Every unit was scanned as it was removed, which is the count.
             self.complete(operation)
@@ -1091,7 +1256,7 @@ class App:
         label(bar, "PHARMACY DRAWER", "heading", T.HEADER_TEXT, T.HEADER).pack(side="left", padx=(px(8), px(20)))
         menu = self.button(bar, "Menu", lambda: self.popup(menu, self.main_menu()), "Header", T.HEADER)
         menu.pack(side="right")
-        mode = "Simulation" if isinstance(self.hardware, Simulator) else self.hardware.mode
+        mode = self.mode_name() if isinstance(self.hardware, Simulator) else self.hardware.mode
         tk.Label(bar, text=mode.upper(), font=theme.font("caption"), fg=T.MUTED, bg=T.HEADER, padx=px(10), pady=px(5),
                  highlightthickness=1, highlightbackground=T.BORDER_STRONG).pack(side="right", padx=(px(20), px(12)))
         field = tk.Frame(bar, bg=T.SURFACE, padx=px(14))
@@ -1351,7 +1516,7 @@ class App:
         rows = []
         for index in range(max(0, len(scans) - 1), min(count, len(scans) + 2)):
             if index < len(scans):
-                rows.append((index + 1, "Verified", *scans[index], ""))
+                rows.append((index + 1, *scans[index], ""))
             else:
                 rows.append((index + 1, "Scan now", "", "", "now") if index == len(scans) else (index + 1, "Waiting", "", "", "later"))
         return rows
@@ -1489,8 +1654,7 @@ def _palette_file(directory, two):
 
 
 def saved_palette(directory, two=False):
-    """UI two's saved palette, dark unless light was chosen, or the legacy UI's,
-    light unless dark was chosen."""
+    """UI two's saved palette or the legacy UI's, each light unless dark was chosen."""
     choices = T.CONSOLE if two else ("light", "dark")
     try:
         value = json.loads(_palette_file(directory, two).read_text(encoding="utf-8"))
@@ -1523,6 +1687,21 @@ def save_ui(directory, ui):
     settings = directory / "ui.json"
     temporary = settings.with_suffix(".tmp")
     temporary.write_text(json.dumps(ui), encoding="utf-8")
+    temporary.replace(settings)
+
+
+def saved_demo(directory):
+    """Demo mode stays off unless it was turned on in this data directory."""
+    try:
+        return json.loads((directory / "demo.json").read_text(encoding="utf-8")) is True
+    except (OSError, ValueError):
+        return False
+
+
+def save_demo(directory, on):
+    settings = directory / "demo.json"
+    temporary = settings.with_suffix(".tmp")
+    temporary.write_text(json.dumps(bool(on)), encoding="utf-8")
     temporary.replace(settings)
 
 

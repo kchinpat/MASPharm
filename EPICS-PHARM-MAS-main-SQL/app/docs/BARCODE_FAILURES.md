@@ -11,7 +11,8 @@ The scanner works like a keyboard: it types the code and presses Enter. The app 
 | Scan into Notepad and compare with the label's printed numbers | Shows whether the scanner, not the app, changed the code (dropped leading zeros, added prefixes, wrong keyboard layout). |
 | Is the label 1D (bars) or 2D (square Data Matrix / QR)? | The tentative NETUM NT-1228BC reads 1D only. A 2D label gives no scan at all. See [HARDWARE_REQUIREMENTS.md](HARDWARE_REQUIREMENTS.md). |
 | Does the scanner send Enter after the code? | Without it, the scan sits in the field until Enter or **Look up** is pressed. |
-| For GS1 labels: is FNC1/GS separator output on? | Without separators, lot and serial boundaries can be ambiguous. |
+| For GS1 labels: is FNC1/GS separator output on? | Without separators, lot and serial boundaries can be ambiguous. The app keeps the separator when the scanner sends it as Ctrl+], the usual keyboard setting. |
+| Is the cursor in a form field other than the scan field? | A scan goes to the scan field wherever the focus is, except into another field, where it stays as typing. Tap the scan field, or anywhere outside the fields, and scan again. |
 
 ## Reading the scan
 
@@ -67,6 +68,6 @@ These come from [store.py](../pharm/store.py) and [workflows.py](../pharm/workfl
 ## When to escalate
 
 - **The same failure appears on many different packages:** it is probably a scanner setting (separators, prefixes or keyboard layout), not the packages. Recheck the scanner setup guide.
-- **The label is 2D only (Data Matrix or QR):** the current 1D scanner cannot read it. A 2D scanner that sends GS1 with separators should work with the existing parser, but this has not been tested on hardware.
+- **The label is 2D only (Data Matrix or QR):** the current 1D scanner cannot read it. With a 2D scanner that sends GS1 with separators (FNC1 as Ctrl+]), a Data Matrix loads and dispenses like any other scan; the tests cover this with simulated keystrokes, but no 2D scanner has been tried on the hardware yet.
 - **The label carries GS1 fields other than 01/17/10/21, or a GS1 Digital Link URL:** this needs a software change in [barcodes.py](../pharm/barcodes.py).
 - **Record a failure for the team:** copy the exact Notepad output and a photo of the label. Desktop dispensing logs rejected verification scans with the text sent.

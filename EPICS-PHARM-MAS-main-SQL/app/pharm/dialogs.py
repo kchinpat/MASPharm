@@ -4,13 +4,17 @@ When the application registers a prompt host (the desktop's work panel), each
 prompt appears there as one guided step instead of a separate window, so a
 sequence such as count, scan and done happens in one place. Without a host, or while a step is already showing, prompts open as
 themed modal windows. Either way each call blocks until it is answered, and a
-barcode scan ending in Enter submits like typing.
+barcode scan ending in Enter submits like typing. A step's `entry` is where the
+application sends a scan typed while the focus is on one of its buttons.
 """
 import tkinter as tk
 from tkinter import ttk
 
 from UI import theme as T
 from .widgets import ScrollFrame, label
+
+# What askstring returns when its `skip` button is pressed instead of a scan.
+SKIP = object()
 
 
 def _tone_color(tone):
@@ -24,6 +28,7 @@ class _Prompt:
         self.theme = theme = T.apply_theme(master)
         px = theme.px
         self.master, self.result, self.title = master, None, title
+        self.entry = None  # where a scan typed during this step goes, wherever the focus is
         self.done = tk.BooleanVar(master, False)
         host = getattr(root, "pharm_prompt_host", None)
         self.host = host if host is not None and master is root and host.prompt_available() else None
@@ -33,6 +38,7 @@ class _Prompt:
             pads = (px(24), px(18)) if T.console() else (px(44), px(40))
         else:
             self.top = frame = tk.Toplevel(master)
+            frame.pharm_prompt = self
             frame.withdraw()
             frame.title(title)
             frame.configure(bg=T.SURFACE)
@@ -157,9 +163,10 @@ def _steps(prompt, rows):
             tk.Frame(frame, height=1, bg=T.BORDER).grid(row=index * 2 + 1, column=0, columnspan=4, sticky="ew")
 
 
-def _ask(title, text, parent, initialvalue, convert, scan=False, confirm="Continue", error="", steps=None, reopen=False):
+def _ask(title, text, parent, initialvalue, convert, scan=False, confirm="Continue", error="", steps=None, reopen=False,
+         skip=None):
     prompt = _Prompt(parent, title, text)
-    entry = prompt.add(ttk.Entry(prompt.body, font=prompt.theme.font("scan" if scan else "input")))
+    entry = prompt.entry = prompt.add(ttk.Entry(prompt.body, font=prompt.theme.font("scan" if scan else "input")))
     if initialvalue is not None:
         entry.insert(0, str(initialvalue))
         entry.select_range(0, "end")
@@ -177,6 +184,8 @@ def _ask(title, text, parent, initialvalue, convert, scan=False, confirm="Contin
             entry.select_range(0, "end")
         return "break"
     prompt.button(confirm, submit, "Primary")
+    if skip:
+        prompt.button(skip, lambda: prompt.close(SKIP))
     if reopen:
         prompt.button("Reopen drawer", lambda: prompt.close(""))  # the same as submitting an empty scan
     prompt.button("Cancel", prompt.close)
@@ -200,11 +209,12 @@ def askinteger(title, prompt, parent=None, minvalue=None, maxvalue=None, initial
     return _ask(title, prompt, parent, initialvalue, convert)
 
 
-def askstring(title, prompt, parent=None, initialvalue=None, scan=False, error="", steps=None, reopen=False):
+def askstring(title, prompt, parent=None, initialvalue=None, scan=False, error="", steps=None, reopen=False, skip=None):
     """Returns the text, possibly empty, or None when cancelled. `error` says
-    why a previous answer was rejected."""
+    why a previous answer was rejected. With `skip`, a button of that name
+    returns SKIP instead of an answer."""
     return _ask(title, prompt, parent, initialvalue, lambda text: text, scan=scan,
-                confirm="Submit scan" if scan else "Continue", error=error, steps=steps, reopen=reopen)
+                confirm="Submit scan" if scan else "Continue", error=error, steps=steps, reopen=reopen, skip=skip)
 
 
 def askchoices(title, prompt, options, parent=None):

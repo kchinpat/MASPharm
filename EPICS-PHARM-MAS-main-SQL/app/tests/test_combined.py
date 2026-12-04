@@ -474,10 +474,11 @@ class BrowserTests(CombinedFixture):
         self.assertEqual(409, response.status_code)
         self.assertIs(self.catalog, self.app.extensions["pharm"].catalog)
 
-    def test_page_starts_on_ui_two_in_dark_and_offers_light_and_the_legacy_ui(self):
+    def test_page_starts_on_ui_two_in_light_and_offers_dark_and_the_legacy_ui(self):
         page = self.client.get("/").get_data(as_text=True)
-        self.assertIn('<html lang="en" data-ui="two" data-theme="dark">', page)
-        self.assertIn(">Light theme</button>", page)
+        self.assertIn('<html lang="en" data-ui="two" data-theme="light">', page)
+        self.assertIn('return "light";', page)  # both UIs default to light when nothing was saved
+        self.assertIn(">Dark theme</button>", page)
         self.assertIn(">Switch to legacy UI</button>", page)
         self.assertIn('localStorage.getItem("pharm-ui") === "one"', page)
         self.assertIn('"pharm-ui-two-theme"', page)  # its theme is remembered apart from the legacy UI's
